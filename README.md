@@ -32,7 +32,7 @@ India's Income-tax Act, 1961 was replaced by the **Income-tax Act, 2025**, in fo
 | **Corpus + ingestion** | ✅ Done — 6 official documents → 11,069 section-tagged chunks, both Acts included |
 | **Reproducibility** | ✅ Done — `fetch_corpus.py` (hash-verified, Wayback fallback), `doctor.py`, `AGENTS.md`, persisted design system |
 | **Standards** | ✅ Defined — ECC for code review, UI UX Pro Max for UI; gates in `docs/STANDARDS.md` |
-| **Retrieval (hybrid + rerank)** | ✅ Week 1 — Postgres + pgvector, IDF-weighted full-text, RRF, cross-encoder; **recall@10 0.89** vs 0.80 dense-only |
+| **Retrieval (hybrid + rerank)** | ✅ Week 1 — Postgres + pgvector, IDF-weighted full-text, RRF, cross-encoder, section-title prior; **recall@10 0.96, prompt coverage 1.00** vs 0.84 dense-only |
 | **Grounded generation + streaming API** | ✅ Built (W2) — `/ask` SSE, citation validation, refusal path, three provider adapters. **Accuracy gate missed on this machine**: 3B @ 0.50 citation accuracy, 7B @ 4.6 tok/s. See below. |
 | **Chat UI, citation viewer, history** | 🚧 Chat surface shipped (W2): streamed answer, inline `[n]` chips that open the section, refusal state, `Stop`. Evidence panel is inline for now; history lands W3 |
 | **Eval harness (40-question golden set)** | 🚧 Week 1 retrieval half ✅ (`docs/eval/retrieval-w1.md`, failures classified); end-to-end scoring lands W3 |

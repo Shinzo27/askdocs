@@ -336,3 +336,72 @@ threshold tweak.
 - **e2e accuracy**: no local model on this machine (Ollama not installed), so fact recall and
   citation accuracy remain the macOS numbers. The hosted adapters are still untested for lack of a key.
 - Screenshots of the four surfaces, the 90 s recording re-shoot, deploy, load test.
+
+---
+
+## 10. The two retrieval misses, diagnosed
+
+The 25-question run left exactly two misses — q011 (capital gains, §45) and q018 (GST
+registration, §24). Both turned out to be structural, and neither was what the first
+hypothesis said.
+
+### What they are not
+
+| Hypothesis | Test | Result |
+|---|---|---|
+| Chunks carry amendment footnotes ("Inserted by… w.e.f.…"), which confuse the reranker | stripped the apparatus from CGST §24 and re-scored | **‑7.16 → ‑7.96**: worse. Code written, measured, reverted. 1,199 of 9,752 chunks (12.3%) do carry that apparatus; it is a citation-cleanliness issue, not an accuracy one |
+| The chunk is formatted as a statutory list (`(i)…(ii)…`) | flattened enumerations to prose and re-scored | **‑7.90 → ‑7.90**: no change |
+| The reranker is too weak; a better one would fix it | ran the full eval with `BAAI/bge-reranker-base` | same recall 0.92, **worse** MRR 0.72, hit@1 0.64, p95 **9,288 ms** (5.4×). Rejected |
+| §45 is missing or mis-ingested | queried the corpus | it is there, page 261, not omitted, correct text |
+
+### What they are
+
+**The reranker is a lexical mirror.** The same passage, same question, only the wording
+changed:
+
+| Passage | score |
+|---|---|
+| CGST §24 as printed ("notwithstanding anything contained in sub-section (1) of section 22") | 0.0004 |
+| …plus the word "compulsorily" | **0.84** |
+| …plus "regardless of turnover" | **0.84** |
+
+So a section that answers the question scores zero when it does not reuse the asker's
+words. q018's §24 was in the candidate pool and still lost.
+
+**§45 never entered the pool.** It is absent from dense top‑50 *and* lexical top‑50,
+while the cross-encoder scores that same chunk **0.9564** when handed it directly. A
+short prose section loses to long, enumeration-heavy ones in both retrievers.
+
+### The fix: a section-title prior
+
+Both failures share one signal neither retriever uses — the section's own title, which
+a concept question tends to quote. Two mechanisms, and the measurements that separated
+them:
+
+| Configuration | recall@10 | MRR@10 | hit@1 | prompt cover | p95 |
+|---|---|---|---|---|---|
+| baseline (before) | 0.92 | 0.79 | 0.72 | 0.92 | 1,735 ms |
+| global boost, weight 0.15 | 1.00 | 0.67 | **0.48** | 0.96 | 1,677 ms |
+| injection only | 0.96 | **0.82** | **0.76** | 0.96 | 1,631 ms |
+| **injection + rescue slot (shipped)** | 0.96 | **0.82** | **0.76** | **1.00** | 1,644 ms |
+
+The global boost bought recall by wrecking rank‑1 (it reorders everything), so it is
+**off by default** (`TITLE_BOOST_WEIGHT=0`), with the measurement in the config comment.
+Injection is a pure win: §45 now ranks **5th** for q011, where it previously did not
+appear in the top 50 at all. The rescue slot then guarantees one title-matched section a
+place at the tail of the prompt when the model has called it irrelevant — which is how
+q018 reaches **prompt cover 1.00** while leaving rank‑1 alone.
+
+Reports: `eval/reports/2026-11-30T17-{09,15,17,20,22}` — every run above is committed, so
+the ablation is reproducible rather than narrated.
+
+### Open, and named precisely
+
+1. **The refusal gate still refuses GST questions.** q018's top rerank score is 0.0378
+   against τ=0.35, because ms-marco scores the whole GST act near zero. The rescue puts
+   §24 in front of the model, and then the gate says "I can't verify this". Fixing it
+   means calibrating τ per document or letting a rescued, title-matched section satisfy
+   the gate — but that needs e2e refusal-correctness numbers, which need a generator.
+2. **§45 chunks 1–2 are contaminated** with unrelated text (`"r (iii) accidental fire…"`,
+   `"f this sub-section, the expression "insurer"…"`), i.e. a section-boundary bug in
+   ingestion, separate from the apparatus question.

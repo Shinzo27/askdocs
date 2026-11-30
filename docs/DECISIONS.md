@@ -162,5 +162,42 @@ encoder faster, not by making the retrieval worse.
 
 **Rejected.** Vendoring ECC itself into the repo: it is an agent-harness surface with hooks and commands that do not transfer to every harness (its installer writes nothing into a Hermes profile), so pointing at the source of truth plus recording the decisions is more durable than copying it.
 
----
 
+## ADR-013 — The section title gets a seat in the prompt, not a say in the ranking
+
+**Decision.** Two mechanisms, both keyed on the section title, both measured separately:
+
+1. **Injection.** Sections whose title shares two words with the question (or one word of
+   seven letters or more) have their first chunk added to the rerank pool. They still
+   have to be scored like everything else.
+2. **Rescue slot.** After dedupe, one reserved place at the *tail* of the selection is
+   given to the best title match that the cross-encoder scored below 0.2 — and only if the
+   section is not already selected. It cannot displace rank 1.
+
+The global score boost (`rerank + 0.15 × title_overlap`) is implemented, measured, and
+**off by default**.
+
+**Why.** Two of 25 questions failed retrieval for two different reasons that share one
+missing signal:
+
+* q011's §45 ("Capital gains") never entered either retriever's top 50, though the
+  cross-encoder scored that chunk **0.9564** when handed it directly — a coverage miss;
+* q018's CGST §24 was in the pool and scored **0.0004**, because the cross-encoder is a
+  lexical mirror: the Act says "notwithstanding", the user says "regardless". Appending
+  the word "compulsorily" to the same passage moved it to **0.84** — a ranking miss that
+  no amount of retrieval recall can fix.
+
+**Consequences.** recall@10 0.92 → 0.96, MRR 0.79 → 0.82, hit@1 0.72 → 0.76, prompt cover
+0.92 → **1.00**, p95 unchanged at ~1.6 s. §45 is now the 5th result for q011. The rescue is
+deliberately a prompt-level guarantee, so the reranked-recall metric still lists q018 as a
+miss while the model does receive §24 — both numbers are reported rather than only the
+flattering one.
+
+**Rejected.** (a) A stronger reranker — `BAAI/bge-reranker-base` gave identical recall,
+worse MRR (0.72) and hit@1 (0.64), and p95 9,288 ms against 1,735 ms, so model quality was
+never the bottleneck. (b) A global title boost at weight 0.15 — it reached recall 1.00 but
+dropped hit@1 to 0.48, because reordering by title demotes passages the reranker had
+ranked correctly. (c) Stripping amendment apparatus from the corpus — it changed the corpus
+hash, made q018's score slightly worse (‑7.16 → ‑7.96), and bought no recall; reverted.
+
+---
