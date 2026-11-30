@@ -44,9 +44,20 @@ def session_factory() -> async_sessionmaker[AsyncSession]:
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:
-    """FastAPI dependency: one session per request, always closed."""
+    """FastAPI dependency: one session per request, committed on success.
+
+    Without the commit this dependency was read-only in practice: `flush()`
+    issues the INSERT, the connection is returned to the pool, and the work is
+    rolled back when the session closes. Nothing noticed until the first write
+    path (conversations) started returning 201 for rows that did not exist.
+    """
     async with session_factory()() as session:
-        yield session
+        try:
+            yield session
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
 
 
 async def dispose() -> None:
