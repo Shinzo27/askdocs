@@ -65,7 +65,7 @@ Every surface ships with **empty, loading, error and (where applicable) refusal*
 | Artefact | Produced | Lives |
 |---|---|---|
 | Screenshots: ask, evidence panel, refusal, corpus browser, mobile sheet | W2 + W3, refreshed W4 | [`docs/screenshots/`](screenshots/README.md) |
-| 90-second recording: ask → open citation → verify in PDF → refusal | W4 | README + résumé + portfolio card |
+| Recording: ask → open citation → verify in PDF → refusal | early 22 s capture committed 2026-11-28; re-shot in W4 | [`docs/brag.mp4`](brag.mp4), linked from the README |
 | Live URL from a clean browser profile | W4 | README badge, résumé link |
 | a11y + performance numbers (axe violations 0, Lighthouse ≥ 95) | W4 | README table |
 

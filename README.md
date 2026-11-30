@@ -40,6 +40,10 @@ India's Income-tax Act, 1961 was replaced by the **Income-tax Act, 2025**, in fo
 
 Full four-week plan, with exit criteria per week: **[docs/PLAN.md](docs/PLAN.md)**.
 
+### Demo
+
+[▶ Watch the 22-second walkthrough](docs/brag.mp4) — ask a question, open a citation, land on the section in the PDF. It is an early capture, re-shot after the Week 3 surfaces land.
+
 ### Week 2, measured on this machine — the target is missed, and here is why
 
 The grounded path works end to end: the answer streams, every claim carries a
