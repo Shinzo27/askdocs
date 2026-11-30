@@ -18,6 +18,7 @@ Conventions follow the project's `api-design` rules: plural kebab-case resources
 | `DELETE` | `/conversations/{id}` | Delete (cascades messages and citations) |
 | `POST` | `/messages/{id}/feedback` | Record a verdict on an answer |
 | `GET` | `/sections/{doc_id}/{section}` | Full section text + page + vintage (powers the citation viewer) |
+| `GET` | `/documents/{doc_id}/file` | The original source PDF, so `#page=N` lands on the printed page a citation names. 404 when the file is absent from this deployment |
 | `GET` | `/corpus/stats` | Documents, chunks, sections, vintage — the corpus table in the UI |
 | `GET` | `/evals/latest` | Latest evaluation report (the dashboard reads this) |
 | `GET` | `/stats` | p50/p95 latency, refusal rate, citation-valid rate, cost per query |
