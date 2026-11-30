@@ -44,6 +44,14 @@ Full four-week plan, with exit criteria per week: **[docs/PLAN.md](docs/PLAN.md)
 
 [▶ Watch the 22-second walkthrough](docs/brag.mp4) — ask a question, open a citation, land on the section in the PDF. It is an early capture, re-shot after the Week 3 surfaces land.
 
+### Screenshots
+
+| Corpus browser — live counts from `GET /corpus/stats` | Ask surface |
+|---|---|
+| ![Corpus browser: 9,752 chunks, 1,968 sections, corpus hash](docs/screenshots/corpus.png) | ![Ask surface with scope banner and composer](docs/screenshots/ask.png) |
+
+Captured from the running app at 1440 px (headless Chrome, no fixture data). Mobile: [corpus at 375 px](docs/screenshots/mobile-corpus.png). What is still uncaptured — an answered question with citation chips, a populated history — and exactly why, is recorded in [docs/screenshots/README.md](docs/screenshots/README.md).
+
 ### Week 2, measured on this machine — the target is missed, and here is why
 
 The grounded path works end to end: the answer streams, every claim carries a
