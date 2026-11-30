@@ -13,7 +13,11 @@ services:
       POSTGRES_PASSWORD: askdocs
       POSTGRES_DB: askdocs
     ports:
-      - "5432:5432"
+      # Host port is configurable because a native PostgreSQL service often owns
+      # 5432 on a developer machine and silently answers instead of the
+      # container (auth then fails with a confusing "password authentication
+      # failed"). Set POSTGRES_PORT in .env and match it in DATABASE_URL.
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - askdocs-pgdata:/var/lib/postgresql/data
     healthcheck:

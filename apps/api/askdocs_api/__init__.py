@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from askdocs_api import compat as _compat  # noqa: F401 - sets the Windows loop policy
+
 if TYPE_CHECKING:
     from fastapi import FastAPI
 

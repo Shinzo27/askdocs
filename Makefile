@@ -7,7 +7,7 @@ SHELL := /bin/bash
 VENV_BIN := $(if $(wildcard .venv/Scripts/python.exe),.venv/Scripts,.venv/bin)
 PY := $(VENV_BIN)/python
 PYTHON ?= $(shell command -v python3 2>/dev/null || command -v python)
-COMPOSE := docker compose -f infra/docker-compose.yml
+COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 API_DIR := apps/api
 WEB_DIR := apps/web
 
