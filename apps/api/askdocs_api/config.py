@@ -60,6 +60,17 @@ class Settings(BaseSettings):
     # refusal 0.95 -> 1.00, ranking metrics unchanged. On by default because it
     # clears the citation gate and costs prompt tokens, not precision.
     rerank_rrf_floor: bool = Field(default=True, alias="RERANK_RRF_FLOOR")
+    # Section-title prior: injection gets a title-matched section into the pool,
+    # the weight lifts it after rerank. See retrieval.py for the two misses that
+    # motivated it and the reranker swap that did not help.
+    title_boost: bool = Field(default=True, alias="TITLE_BOOST")
+    # 0.15 was measured: recall 0.92 -> 1.00 but hit@1 0.72 -> 0.48 and MRR
+    # 0.79 -> 0.67, because it reorders everything. Injection keeps the recall and
+    # the rescue slot recovers the one case rerank cannot see.
+    title_boost_weight: float = Field(default=0.0, alias="TITLE_BOOST_WEIGHT")
+    title_inject: int = Field(default=12, alias="TITLE_INJECT")
+    title_rescue_slots: int = Field(default=1, alias="TITLE_RESCUE_SLOTS")
+    title_rescue_min_overlap: float = Field(default=0.3, alias="TITLE_RESCUE_MIN_OVERLAP")
     rerank_floor_slots: int = Field(default=3, alias="RERANK_FLOOR_SLOTS")
     rerank_top_k: int = Field(default=6, alias="RERANK_TOP_K")
     refusal_score_threshold: float = Field(default=0.35, alias="REFUSAL_SCORE_THRESHOLD")

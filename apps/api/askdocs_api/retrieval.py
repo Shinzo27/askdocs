@@ -373,6 +373,189 @@ def apply_rrf_floor(
     return [*selected, *additions[:slots]]
 
 
+# --- section-title prior -----------------------------------------------------
+# Two measured misses share one shape.
+#
+# q011 "When is profit on sale of a capital asset charged as capital gains?" never
+# put section 45 - title: "Capital gains" - into either retriever's top 50, while
+# the cross-encoder scored that same chunk 0.9564 when handed it directly. q018
+# "Who must compulsorily register under GST regardless of turnover?" did retrieve
+# section 24, but the reranker scored it 0.0004 against text that says
+# "notwithstanding" where the user says "regardless".
+#
+# A stronger reranker was tested and rejected: bge-reranker-base gave the same
+# recall, worse MRR (0.72 vs 0.79) and p95 9,288 ms vs 1,735 ms on identical
+# candidates. So the missing signal is not model quality - it is the section
+# title, which a concept question tends to quote verbatim and which neither the
+# dense index nor the full-text index surfaces on its own.
+#
+# Both halves are needed: injection gets a title-matched section that retrieval
+# never ranked into the pool, and the boost lifts it once reranked. The boost
+# lands in scores["final"]; scores["rerank"] stays the model's honest opinion.
+
+_TITLE_STOP = {
+    "the", "and", "for", "under", "with", "from", "that", "this", "shall", "may",
+    "not", "any", "all", "such", "its", "who", "which", "when", "what", "how",
+    "into", "upon", "thereof", "therein", "also", "been", "have", "has",
+}
+
+
+def _stems(value: str) -> dict[str, int]:
+    """Word -> longest original spelling. Prefix stems, not linguistically exact.
+
+    A real stemmer would not fit in this file, and the pairs that matter are
+    morphological families: "compulsorily"/"compulsory", "register"/"registration",
+    "appeal"/"appeals". Six-character prefixes cover those; the recorded original
+    length is kept so a single shared word still has to be distinctive.
+    """
+    out: dict[str, int] = {}
+    for word in re.findall(r"[a-z]+", value.lower()):
+        if len(word) < 3 or word in _TITLE_STOP:
+            continue
+        stem = word[:6] if len(word) >= 6 else word
+        out[stem] = max(out.get(stem, 0), len(word))
+    return out
+
+
+def title_overlap(query: str, title: str | None) -> float:
+    """Share of the title's words the question also uses, 0..1; 0 means "no".
+
+    Two shared words, or one of seven letters or more, before anything counts: a
+    single common word ("income", "gains") appears in hundreds of titles and
+    would promote noise instead of the section the question is about.
+    """
+    if not title:
+        return 0.0
+    title_words = _stems(title)
+    if not title_words:
+        return 0.0
+    query_words = _stems(query)
+    shared = title_words.keys() & query_words.keys()
+    if not shared:
+        return 0.0
+    longest = max(query_words[stem] for stem in shared)
+    if len(shared) < 2 and longest < 7:
+        return 0.0
+    return len(shared) / len(title_words)
+
+
+_TITLE_ROWS: list[tuple[str, str | None, str | None, str]] | None = None
+
+
+async def _title_rows(session: AsyncSession) -> list[tuple[str, str | None, str | None, str]]:
+    """First chunk of every section, with its title. Cached per process.
+
+    The cache is safe because the corpus is pinned at startup (`corpus_hash` in
+    /healthz); a reloaded corpus is a restarted process.
+    """
+    global _TITLE_ROWS
+    if _TITLE_ROWS is None:
+        rows = (
+            await session.execute(
+                text(
+                    """
+                    select distinct on (doc_id, section)
+                           doc_id, section, section_title, id
+                    from chunks
+                    where section_title is not null and not omitted
+                    order by doc_id, section, chunk_index
+                    """
+                )
+            )
+        ).all()
+        _TITLE_ROWS = [(row[0], row[1], row[2], row[3]) for row in rows]
+    return _TITLE_ROWS
+
+
+async def title_candidates(
+    session: AsyncSession, query: str, limit: int, doc_scope: list[str] | None
+) -> list[Candidate]:
+    """Sections whose title the question quotes, as ready-to-rerank candidates."""
+    if limit <= 0:
+        return []
+    scored: list[tuple[float, str, str | None]] = []
+    for doc_id, section, title, chunk_id in await _title_rows(session):
+        if doc_scope and doc_id not in doc_scope:
+            continue
+        overlap = title_overlap(query, title)
+        if overlap > 0:
+            scored.append((overlap, chunk_id, section))
+    if not scored:
+        return []
+
+    scored.sort(reverse=True)
+    chosen = scored[:limit]
+    ids = [chunk_id for _, chunk_id, _ in chosen]
+    overlaps = {chunk_id: overlap for overlap, chunk_id, _ in chosen}
+    rows = (
+        await session.execute(
+            text(
+                """
+                select id, c.doc_id, d.title, d.doc_type, d.vintage, d.applies_to_ay,
+                       c.section, c.section_title, c.chapter, c.page, c.text, c.chars
+                from chunks c
+                join documents d on d.doc_id = c.doc_id
+                where id = any(:ids)
+                """
+            ),
+            {"ids": ids},
+        )
+    ).all()
+    return [
+        Candidate(
+            chunk_id=row[0], doc_id=row[1], doc_title=row[2], doc_type=row[3],
+            vintage=row[4], applies_to_ay=row[5], section=row[6],
+            section_title=row[7], chapter=row[8], page=row[9], text=row[10],
+            chars=row[11], scores={"title": overlaps[row[0]]},
+        )
+        for row in rows
+    ]
+
+
+
+def apply_title_rescue(
+    selected: list[Candidate],
+    injected: list[Candidate],
+    top_k: int,
+    min_overlap: float,
+    slots: int,
+) -> list[Candidate]:
+    """Guarantee the best title match a place, at the cost of the weakest slot.
+
+    The global boost was measured and rejected: weight 0.15 lifted q018's section
+    24 out of the reranker's cellar but also pushed the right answer off rank 1
+    across the set (hit@1 0.72 -> 0.48, MRR 0.79 -> 0.67). Injection alone keeps
+    precision but leaves a section the model has already called irrelevant below
+    ten better-scored ones, so it never enters the prompt.
+
+    So the title prior gets one reserved seat, at the end of the list, only when
+    the model scored that section below `rescue_below` and the title really does
+    quote the question. It cannot displace rank 1, and it cannot add more than
+    `slots` passages to a prompt.
+    """
+    # Keyed by (doc, section): CGST Rules section 24 and CGST Act section 24 are
+    # different provisions, and the first attempt at this rescued nothing because
+    # the Rules section had already taken the bare "24" key.
+    taken = {(c.doc_id, c.section) for c in selected if c.section}
+    queue = [
+        candidate
+        for candidate in sorted(
+            injected, key=lambda c: c.scores.get("title", 0.0), reverse=True
+        )
+        if candidate.scores.get("title", 0.0) >= min_overlap
+        and (candidate.doc_id, candidate.section) not in taken
+        and candidate.scores.get("rerank", 0.0) < 0.2
+    ]
+    out = list(selected)
+    for candidate in queue[:slots]:
+        if len(out) >= top_k:
+            out.pop()
+        out.append(candidate)
+        if candidate.section:
+            taken.add((candidate.doc_id, candidate.section))
+    return out
+
+
 async def retrieve(
     session: AsyncSession,
     query: str,
@@ -405,19 +588,45 @@ async def retrieve(
     fused = reciprocal_rank_fusion(dense, lexical, k=settings.rrf_k)
     rerank_started = time.perf_counter()
     degraded = None
-    if use_rerank:
+    injected: list[Candidate] = []
+    if use_rerank and settings.title_boost:
         try:
-            ordered = rerank(query, fused[: settings.rerank_candidates])
+            injected = await title_candidates(
+                session, query, settings.title_inject, doc_scope
+            )
+        except Exception:
+            injected = []
+    if use_rerank:
+        seen = {candidate.chunk_id for candidate in injected}
+        pool = injected + [c for c in fused if c.chunk_id not in seen]
+        try:
+            ordered = rerank(query, pool[: settings.rerank_candidates])
         except Exception:
             ordered = fused
             degraded = "rerank"
     else:
         ordered = fused
+    if use_rerank and settings.title_boost and settings.title_boost_weight > 0:
+        # Ordering only: scores["rerank"] keeps the model's own opinion so the
+        # eval and the citation panel still report what the model actually said.
+        for candidate in ordered:
+            overlap = title_overlap(query, candidate.section_title)
+            candidate.scores["title"] = overlap
+            candidate.scores["final"] = (
+                candidate.scores.get("rerank", 0.0)
+                + settings.title_boost_weight * overlap
+            )
+        ordered.sort(key=lambda c: c.scores["final"], reverse=True)
     rerank_ms = int((time.perf_counter() - rerank_started) * 1000)
 
     selected = dedupe_by_section(ordered, top_k)
     if use_rerank and settings.rerank_rrf_floor:
         selected = apply_rrf_floor(selected, fused, top_k, settings.rerank_floor_slots)
+    if use_rerank and settings.title_boost and settings.title_rescue_slots > 0:
+        selected = apply_title_rescue(
+            selected, injected, top_k,
+            settings.title_rescue_min_overlap, settings.title_rescue_slots,
+        )
 
     return RetrievalResult(
         candidates=fused,
