@@ -590,12 +590,23 @@ async def retrieve(
     degraded = None
     injected: list[Candidate] = []
     if use_rerank and settings.title_boost:
+        # Savepoint, not a bare try/except: a failed statement leaves the session's
+        # transaction aborted, so swallowing the error there makes the *next* query
+        # fail with "current transaction is aborted" and the real cause vanishes
+        # into a misleading traceback. That happened once - a mistyped column name
+        # in this very query surfaced as a dense-search error three frames later.
+        # begin_nested() rolls back only this step, leaving the caller's writes
+        # (the /ask persistence) untouched.
         try:
-            injected = await title_candidates(
-                session, query, settings.title_inject, doc_scope
-            )
+            async with session.begin_nested():
+                injected = await title_candidates(
+                    session, query, settings.title_inject, doc_scope
+                )
         except Exception:
             injected = []
+            degraded = "title"
+            # `degraded` is reported in the response so a silently missing prior is
+            # visible in the API contract rather than only in retrieval quality.
     if use_rerank:
         seen = {candidate.chunk_id for candidate in injected}
         pool = injected + [c for c in fused if c.chunk_id not in seen]

@@ -75,6 +75,7 @@ async def answer(
         "reranked": len(result.reranked),
         "top_score": round(top_score, 4),
         "sections": [s.section for s in sources if s.section],
+        "degraded": result.degraded,
         "latency_ms": {"retrieve": result.retrieval_ms, "rerank": result.rerank_ms},
     })
 

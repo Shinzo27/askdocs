@@ -45,7 +45,7 @@ Each event is `event: <type>` + `data: <json>`. Events arrive in this order:
 
 ```
 event: retrieval
-data: {"request_id":"r-8f21","candidates":50,"fused":30,"reranked":6,"top_score":0.83,"sections":["80C","10(14)"]}
+data: {"request_id":"r-8f21","candidates":50,"fused":30,"reranked":6,"top_score":0.83,"sections":["80C","10(14)"],"degraded":null}
 
 event: token
 data: {"text":"Section 80C allows a deduction of up to "}
@@ -74,6 +74,11 @@ data: {"message_id":"m-3c9b","citation_valid":true,"refused":true,"reason":"no_s
 ```
 
 `reason` is one of `low_score`, `no_section_match`, `out_of_corpus_date`, `empty_retrieval`.
+
+`degraded` is `null` on a healthy run, or names the stage that fell back: `rerank`
+(cross-encoder unavailable, RRF order used) or `title` (section-title prior failed;
+retrieval continues without it). A degraded run still answers — it is reported so a
+quality drop is visible in the response rather than only in the numbers.
 
 Errors mid-stream are delivered as a final `error` event (the HTTP status is already `200` by then):
 
@@ -112,7 +117,7 @@ curl "http://localhost:8000/api/v1/search?q=presumptive%20taxation%20freelancer&
       "scores": { "dense": 0.71, "lexical": 0.42, "rrf": 0.031, "rerank": 0.88 }
     }
   ],
-  "meta": { "returned": 6, "candidates": 100, "took_ms": 143 }
+  "meta": { "returned": 6, "candidates": 100, "took_ms": 143, "degraded": null }
 }
 ```
 
