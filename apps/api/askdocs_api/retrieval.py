@@ -16,6 +16,7 @@ Why each step exists (ADR-003):
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -289,8 +290,21 @@ def rerank(query: str, candidates: list[Candidate]) -> list[Candidate]:
     ]
     scores = _cross_encoder().predict(pairs, batch_size=32, show_progress_bar=False)
     for candidate, score in zip(candidates, scores, strict=True):
-        candidate.scores["rerank"] = float(score)
+        # `predict` returns raw logits (sentence-transformers >= 4), not the 0..1
+        # relevance the refusal threshold was written against: on Windows a
+        # clearly relevant pair scored -4.8 and every question was refused at
+        # tau=0.35. The sigmoid is monotonic, so ranking is untouched and only
+        # the threshold regains its meaning.
+        candidate.scores["rerank"] = _sigmoid(float(score))
     return sorted(candidates, key=lambda c: c.scores["rerank"], reverse=True)
+
+
+def _sigmoid(x: float) -> float:
+    """Logit -> probability, without overflowing on extreme scores."""
+    if x >= 0:
+        return 1.0 / (1.0 + math.exp(-x))
+    z = math.exp(x)
+    return z / (1.0 + z)
 
 
 def dedupe_by_section(
