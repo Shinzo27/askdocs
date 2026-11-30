@@ -1,18 +1,14 @@
-## End-to-end run 2026-11-23 18:26 UTC
+## Retrieval run 2026-11-30 16:39 UTC
 
-- provider/model: **ollama/qwen2.5-3b-floor-on-isolated** · prompt 31926134
-- corpus_hash: `f7683ce4b68b`
-- questions: 6 (6 with an expected section)
+- questions: **25** (Week 1 subset)
+- corpus_hash: `4cf9c18a8e3e` · extractor 26.09.0
+- generation: none (retrieval only, zero LLM cost)
 
-| Metric | Value | Target | Status |
-|---|---|---|---|
-| Citation accuracy | 0.50 | ≥ 0.80 | ❌ |
-| Fact recall | 0.27 | ≥ 0.80 | ❌ |
-| Must-not-say violations | 0 | 0 | ✅ |
-| Refusal correctness | 0.83 | ≥ 0.90 | ❌ |
-| Over-refusals (in-corpus) | 2 | 0 | ❌ |
-| First token p95 | 101341 ms | ≤ 1500 ms | ❌ |
-| End-to-end p95 | 137418 ms | ≤ 6000 ms | ❌ |
-| Cost per query | ₹0.0 | ≤ ₹0.15 | ✅ |
+| Configuration | recall@10 | MRR@10 | section hit@1 | prompt cover | p50 ms | p95 ms |
+|---|---|---|---|---|---|---|
+| dense | 0.84 | 0.62 | 0.52 | 0.88 | 25 | 35 |
+| lexical | 0.60 | 0.38 | 0.28 | 0.76 | 9 | 28 |
+| hybrid | 0.80 | 0.59 | 0.52 | 0.92 | 33 | 63 |
+| hybrid+rerank | 0.92 | 0.79 | 0.72 | 0.92 | 1371 | 1735 |
 
-**Citation misses:** q001 (got none), q005 (got none), q006 (got none)
+**Misses (hybrid+rerank):** q011, q018

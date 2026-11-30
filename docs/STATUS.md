@@ -287,3 +287,52 @@ approve an agent edit:
 
 Also worth adding to `AGENTS.md` (traps section): *git-bash ships pdftotext 4.00 and wins
 over a modern install — set `PDFTOTEXT` rather than editing PATH.*
+
+---
+
+## 9. Week 3 on machine #2 — three bugs the second machine found
+
+The stack now runs end to end here (Postgres 16 + pgvector on 5442, 9,752 chunks
+loaded, corpus_hash `4cf9c18a8e3e`). Getting it running was not the interesting part:
+
+| Bug | Symptom | Fix |
+|---|---|---|
+| `CrossEncoder.predict` returns **logits**, not 0..1 relevance | τ=0.35 refused everything: "80C tuition fees" → "I can't verify this" while §80C sat at rank 4 (logit −4.8) | sigmoid before thresholding (ranking untouched); `0482405` |
+| The request session **never committed** | `POST /conversations` returned 201 for rows that did not exist; rollback on session close | `get_session` commits on clean exit, rolls back on exception; `34036bf` |
+| uvicorn builds a **Proactor** loop on Windows | psycopg async refused it: `/healthz` 200 while `/corpus/stats` 500 | local URL uses asyncpg, as the container already did; `9ba0358` |
+
+### What Week 3 now ships
+
+| Surface | State |
+|---|---|
+| Citation → PDF | `GET /documents/{doc_id}/file` streams the original; panel links "Open in PDF (p. 330)"; 8,812,268 bytes verified; traversal tested (`cf7b69b`) |
+| Corpus browser | `/corpus` reads `GET /corpus/stats`: live counts, vintages, `sections_unparsed`, `corpus_hash`, extractor; fixture deleted (`cf4aaf8`) |
+| History | `POST/GET/PATCH/DELETE /conversations`, `POST /messages/{id}/feedback`, `/ask` persists with `persist=true`; UI list, rename, delete, read-only transcript (`f3fe9db`, `a07a615`) |
+
+Verified end to end against live Postgres: create → ask (9 citations persisted) → feedback 204 →
+rename 200 → detail → **another session gets 404** → delete 204.
+
+### Retrieval, measured on this machine
+
+25-question subset, corpus_hash `4cf9c18a8e3e`, extractor 26.09.0 (`eval/reports/2026-11-30T16-39.*`):
+
+| Configuration | recall@10 | MRR@10 | hit@1 | prompt cover | p95 ms |
+|---|---|---|---|---|---|
+| dense | 0.84 | 0.62 | 0.52 | 0.88 | 35 |
+| lexical | 0.60 | 0.38 | 0.28 | 0.76 | 28 |
+| hybrid | 0.80 | 0.59 | 0.52 | 0.92 | 63 |
+| **hybrid+rerank** | **0.92** | **0.79** | **0.72** | **0.92** | 1,735 |
+
+Better than the 0.89/0.69/0.60/0.83 recorded on the macOS box for two likely reasons:
+that measurement predates `RERANK_RRF_FLOOR` being on by default, and the corpus was
+rebuilt after the `[80C.` footnote fix. Both are worth re-measuring there rather than assumed.
+
+Latency is the open problem: p95 1,735 ms for rerank on this CPU against a 250 ms budget.
+The fix is in the Week 4 plan (truncate floor-added sources, consider a smaller reranker), not a
+threshold tweak.
+
+### Still not done
+
+- **e2e accuracy**: no local model on this machine (Ollama not installed), so fact recall and
+  citation accuracy remain the macOS numbers. The hosted adapters are still untested for lack of a key.
+- Screenshots of the four surfaces, the 90 s recording re-shoot, deploy, load test.
