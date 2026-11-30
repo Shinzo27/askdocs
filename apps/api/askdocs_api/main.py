@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -21,7 +21,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
-from askdocs_api import corpus_files, db, sessions
+from askdocs_api import corpus_files, db, history, sessions
 from askdocs_api.ask import answer
 from askdocs_api.config import get_settings
 from askdocs_api.models import Chunk, Document
@@ -78,6 +78,24 @@ class AskRequest(BaseModel):
     doc_scope: list[str] | None = None
     stream: bool = True
     provider: str | None = Field(default=None, description="override for eval runs")
+    # Persistence is a product concern, so the web client opts in and the eval
+    # harness does not: a scored run never writes rows.
+    persist: bool = False
+
+
+class ConversationCreate(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+
+
+class ConversationRename(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+
+
+class FeedbackCreate(BaseModel):
+    verdict: str = Field(
+        description="helpful | wrong_citation | wrong_fact | refused_wrongly | other"
+    )
+    note: str | None = Field(default=None, max_length=500)
 
 
 def create_app() -> FastAPI:
@@ -148,12 +166,29 @@ def create_app() -> FastAPI:
         existing = sessions.verify(request.cookies.get(sessions.COOKIE))
         session_id, cookie = (existing, None) if existing else sessions.issue()
 
+        persist = payload.persist or payload.conversation_id is not None
+        conversation_id: uuid.UUID | None = None
+        if persist:
+            if payload.conversation_id:
+                try:
+                    conversation_id = uuid.UUID(payload.conversation_id)
+                except ValueError:
+                    raise HTTPException(status_code=422, detail="validation_error") from None
+                if await history.owned(session, conversation_id, session_id) is None:
+                    raise HTTPException(status_code=404, detail="not_found")
+            else:
+                created = await history.create(
+                    session, session_id, title=history.title_from(payload.question)
+                )
+                conversation_id = created.id
+
         stream = answer(
             session,
             payload.question,
             request_id=getattr(request.state, "request_id", "r-unknown"),
-            conversation_id=uuid.UUID(payload.conversation_id) if payload.conversation_id else None,
+            conversation_id=conversation_id,
             generator_provider=payload.provider,
+            persist=persist,
         )
 
         async def guarded() -> AsyncIterator[dict[str, str]]:
@@ -172,6 +207,120 @@ def create_app() -> FastAPI:
             response.headers.append("set-cookie", sessions.cookie_header(cookie))
         response.headers["X-Session-Id"] = session_id or ""
         return response
+
+    # --- conversations and feedback (Week 3) -------------------------------
+    def _session_id(request: Request) -> str | None:
+        return sessions.verify(request.cookies.get(sessions.COOKIE))
+
+    @app.post("/api/v1/conversations", status_code=201)
+    async def create_conversation(
+        payload: ConversationCreate,
+        request: Request,
+        response: Response,
+        session: AsyncSession = Depends(db.get_session),
+    ) -> dict[str, Any]:
+        session_id = _session_id(request)
+        issued: str | None = None
+        if session_id is None:
+            session_id, cookie = sessions.issue()
+            response.headers.append("set-cookie", sessions.cookie_header(cookie))
+            issued = session_id
+        conversation = await history.create(session, session_id, title=payload.title)
+        return {
+            "id": str(conversation.id),
+            "title": conversation.title,
+            "session_issued": issued is not None,
+        }
+
+    @app.get("/api/v1/conversations")
+    async def list_conversations(
+        request: Request, session: AsyncSession = Depends(db.get_session)
+    ) -> dict[str, Any]:
+        session_id = _session_id(request)
+        if session_id is None:
+            return {"data": [], "meta": {"count": 0}}
+        rows = await history.list_for(session, session_id)
+        return {"data": rows, "meta": {"count": len(rows)}}
+
+    @app.get("/api/v1/conversations/{conversation_id}")
+    async def get_conversation(
+        conversation_id: str,
+        request: Request,
+        session: AsyncSession = Depends(db.get_session),
+    ) -> dict[str, Any]:
+        session_id = _session_id(request)
+        try:
+            parsed = uuid.UUID(conversation_id)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="not_found") from None
+        detail = (
+            await history.detail(session, parsed, session_id) if session_id else None
+        )
+        if detail is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        return detail
+
+    @app.patch("/api/v1/conversations/{conversation_id}")
+    async def rename_conversation(
+        conversation_id: str,
+        payload: ConversationRename,
+        request: Request,
+        session: AsyncSession = Depends(db.get_session),
+    ) -> dict[str, Any]:
+        session_id = _session_id(request)
+        try:
+            parsed = uuid.UUID(conversation_id)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="not_found") from None
+        if session_id is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        ok = await history.rename(session, parsed, session_id, payload.title)
+        if not ok:
+            raise HTTPException(status_code=404, detail="not_found")
+        return {"id": conversation_id, "title": history.title_from(payload.title)}
+
+    @app.delete("/api/v1/conversations/{conversation_id}", status_code=204)
+    async def delete_conversation(
+        conversation_id: str,
+        request: Request,
+        session: AsyncSession = Depends(db.get_session),
+    ) -> Response:
+        session_id = _session_id(request)
+        try:
+            parsed = uuid.UUID(conversation_id)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="not_found") from None
+        if session_id is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        ok = await history.delete_conversation(session, parsed, session_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="not_found")
+        return Response(status_code=204)
+
+    @app.post("/api/v1/messages/{message_id}/feedback", status_code=204)
+    async def message_feedback(
+        message_id: str,
+        payload: FeedbackCreate,
+        request: Request,
+        session: AsyncSession = Depends(db.get_session),
+    ) -> Response:
+        """A verdict on one answer. Ownership is checked in SQL, not after the
+        fetch, so another session's message id simply does not exist here."""
+        session_id = _session_id(request)
+        try:
+            parsed = uuid.UUID(message_id)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="not_found") from None
+        if payload.verdict not in history.VERDICTS:
+            raise HTTPException(status_code=422, detail="validation_error")
+        if session_id is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        ok = await history.add_feedback(
+            session, parsed, session_id, payload.verdict, payload.note
+        )
+        if not ok:
+            raise HTTPException(status_code=404, detail="not_found")
+        return Response(status_code=204)
 
     @app.get("/api/v1/search", response_model=SearchResponse)
     async def search(

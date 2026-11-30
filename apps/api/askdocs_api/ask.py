@@ -16,7 +16,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from askdocs_api import generators, prompts
+from askdocs_api import generators, history, prompts
 from askdocs_api.citations import cited_sources, validate
 from askdocs_api.config import get_settings
 from askdocs_api.refusal import should_refuse
@@ -48,8 +48,13 @@ async def answer(
     request_id: str,
     conversation_id: uuid.UUID | None = None,
     generator_provider: str | None = None,
+    persist: bool = False,
 ) -> AsyncIterator[dict[str, str]]:
-    """Yield `retrieval`, `token`*, `citation`*, `usage`, `done` — or `error`."""
+    """Yield `retrieval`, `token`*, `citation`*, `usage`, `done` — or `error`.
+
+    `persist` writes the turn to the conversation. Evaluation runs leave it
+    False so a scored run never mutates the product's data.
+    """
     started = time.perf_counter()
     question = question.strip()[:MAX_QUESTION]
 
@@ -84,6 +89,22 @@ async def answer(
                            "first_token": int((time.perf_counter() - started) * 1000),
                            "total": int((time.perf_counter() - started) * 1000)},
         })
+        if persist and conversation_id:
+            message_id = str(
+                await history.record_turn(
+                    session,
+                    conversation_id=conversation_id,
+                    question=question,
+                    answer_text=refusal.message,
+                    sources=[],
+                    refused=True,
+                    citation_valid=True,
+                    provider="none",
+                    model="none",
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                    cost_inr=0.0,
+                )
+            )
         yield sse("done", {"message_id": message_id, "citation_valid": True,
                            "refused": True, **refusal.payload()})
         return
@@ -122,7 +143,24 @@ async def answer(
             "latency_ms": {"retrieve": result.retrieval_ms, "rerank": result.rerank_ms,
                            "first_token": first_token_ms, "total": total_ms},
         })
-        yield sse("done", {"message_id": uuid.uuid4().hex[:8], "citation_valid": True,
+        message_id = uuid.uuid4().hex[:8]
+        if persist and conversation_id:
+            message_id = str(
+                await history.record_turn(
+                    session,
+                    conversation_id=conversation_id,
+                    question=question,
+                    answer_text=raw,
+                    sources=[],
+                    refused=True,
+                    citation_valid=True,
+                    provider=generator.usage.provider,
+                    model=generator.usage.model,
+                    latency_ms=total_ms,
+                    cost_inr=generator.usage.cost_inr,
+                )
+            )
+        yield sse("done", {"message_id": message_id, "citation_valid": True,
                            "refused": True, "reason": "model_refused", "message": raw})
         return
 
@@ -130,6 +168,20 @@ async def answer(
     final_text = check.text or raw
     used = cited_sources(final_text, sources)
 
+    def _score(source: Any) -> float:
+        return round(
+            next(
+                (
+                    candidate.scores.get("rerank", 0.0)
+                    for candidate in result.selected
+                    if candidate.chunk_id == source.chunk_id
+                ),
+                0.0,
+            ),
+            4,
+        )
+
+    marker_scores = {source.marker: _score(source) for source in used}
     for source in used:
         yield sse("citation", {
             "marker": source.marker,
@@ -139,9 +191,7 @@ async def answer(
             "chapter": source.chapter,
             "page": source.page,
             "vintage": source.vintage,
-            "rerank_score": round(
-                next((c.scores.get("rerank", 0.0) for c in result.selected
-                      if c.chunk_id == source.chunk_id), 0.0), 4),
+            "rerank_score": marker_scores[source.marker],
         })
 
     usage = generator.usage
@@ -160,8 +210,27 @@ async def answer(
         },
     })
 
+    message_id = uuid.uuid4().hex[:8]
+    if persist and conversation_id:
+        message_id = str(
+            await history.record_turn(
+                session,
+                conversation_id=conversation_id,
+                question=question,
+                answer_text=final_text,
+                sources=used,
+                scores=marker_scores,
+                refused=False,
+                citation_valid=check.valid,
+                provider=usage.provider,
+                model=usage.model,
+                latency_ms=total_ms,
+                cost_inr=usage.cost_inr,
+            )
+        )
+
     yield sse("done", {
-        "message_id": uuid.uuid4().hex[:8],
+        "message_id": message_id,
         "citation_valid": check.valid,
         "refused": False,
         "stripped_sentences": check.stripped_sentences,
