@@ -15,13 +15,13 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
-from askdocs_api import db, sessions
+from askdocs_api import corpus_files, db, sessions
 from askdocs_api.ask import answer
 from askdocs_api.config import get_settings
 from askdocs_api.models import Chunk, Document
@@ -237,6 +237,7 @@ def create_app() -> FastAPI:
             for row in rows
         ]
         return SectionResponse(
+            pdf_available=corpus_files.pdf_path(doc_id) is not None,
             doc_id=doc_id,
             doc_title=document.title if document else doc_id,
             section=section,
@@ -248,6 +249,20 @@ def create_app() -> FastAPI:
             chunks=passages,
             text="\n\n".join(row.text for row in rows),
         )
+
+
+    @app.get("/api/v1/documents/{doc_id}/file")
+    async def document_file(doc_id: str) -> FileResponse:
+        """Stream the source PDF so a citation can be verified at its printed page.
+
+        The evidence panel links to `<this>#page=N`. Serving the original file
+        (rather than an extracted render) is the point: the reader checks the
+        same page the department published.
+        """
+        path = corpus_files.pdf_path(doc_id)
+        if path is None:
+            raise HTTPException(status_code=404, detail="pdf_not_available")
+        return FileResponse(path, media_type="application/pdf", filename=path.name)
 
     @app.get("/api/v1/corpus/stats", response_model=CorpusStats)
     async def corpus_stats(session: AsyncSession = Depends(db.get_session)) -> CorpusStats:

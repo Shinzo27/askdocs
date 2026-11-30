@@ -54,6 +54,9 @@ class SectionResponse(BaseModel):
     applies_to_ay: str | None
     chunks: list[Passage]
     text: str
+    # False when the source PDF is not on disk in this deployment, so the panel
+    # can say so instead of linking into a 404.
+    pdf_available: bool = False
 
 
 class CorpusDocument(BaseModel):

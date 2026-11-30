@@ -51,6 +51,7 @@ type Answer = {
 };
 
 type Section = {
+  doc_id: string;
   doc_title: string;
   section: string;
   section_title: string | null;
@@ -58,6 +59,7 @@ type Section = {
   page: number | null;
   vintage: string | null;
   text: string;
+  pdf_available: boolean;
 };
 
 const EMPTY: Answer = {
@@ -455,6 +457,27 @@ export function AskConsole() {
                 </dl>
                 <div className="statute-measure mt-4 max-h-[28rem] overflow-y-auto whitespace-pre-line border-t border-border pt-4 text-sm text-foreground">
                   {open.section.text}
+                </div>
+                <div className="mt-4 border-t border-border pt-3">
+                  {open.section.pdf_available ? (
+                    <a
+                      href={`${API}/documents/${encodeURIComponent(open.section.doc_id)}/file${
+                        open.section.page ? `#page=${open.section.page}` : ""
+                      }`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-accent underline-offset-4 hover:underline"
+                    >
+                      Open in PDF{open.section.page ? ` (p. ${open.section.page})` : ""}
+                      <span aria-hidden="true">↗</span>
+                      <span className="sr-only">opens in a new tab at the printed page</span>
+                    </a>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Source PDF is not present in this deployment — the section text above is
+                      extracted from it, but the page image is not being served.
+                    </p>
+                  )}
                 </div>
               </>
             ) : (
